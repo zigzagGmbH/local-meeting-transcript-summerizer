@@ -861,6 +861,16 @@ The two obvious alternatives (`md2pdf` with WeasyPrint, `markdown-html-pdf` with
 - [x] Test tool-calling from Open WebUI — native MCP Streamable HTTP connection (no `mcpo` bridge needed; we speak Streamable HTTP directly). Upload-in-chat UX validated end-to-end on ziggie's Open WebUI with `.md` transcripts + Gemma 26B via the `content=` parameter.
 - [x] Check frombehind https (caddy) ziggie
 - [x] Add PDF export — opt-in CLI flag (`--pdf`) and three-state Rendered/Raw/PDF radio in the Web UI with lazy generation, per-session cache, smart download-button swap, and placeholder during generation. Library: [`markdown-pdf`](https://pypi.org/project/markdown-pdf/) (pure Python, no system deps). MCP tool unchanged. 
+- [ ] Step 2 cleanup breaks on long meetings. Found `2026-12-02`, not fixed yet.
+  - **What happens:** step 2 sends the whole transcript in one call, and the model has to write the whole transcript back. Input and output share one context window. So the real limit is about half of the window, not the ~2.5 hours estimated in [Design notes](#10-mb-upload-cap-no-token-budget-pre-check).
+  - **Measured** with `gemma4:26b` and Ollama's default context of 32768 tokens, with the step 2 prompt as it is:
+    - 100 min German transcript, 106186 characters: the input took 27922 tokens and the answer was cut at 4846 tokens (`done_reason: length`, 27922 + 4846 = 32768). The cleaned file held 1227 characters, about the first 2 minutes of the meeting.
+    - 53 min English transcript, 48089 characters: it fit (11401 tokens in, 18734 out). But 9379 words came back as 6188, so the step shortens and rewrites more than "remove fillers".
+  - **Why nobody sees it:** `pipeline/step2_cleanup.py` does not look at `done_reason`. A cut-off answer is written as the cleaned file, and steps 4 and 5 then summarize that fragment. No error reaches the CLI, the Web UI or the MCP caller.
+  - **For the fix:**
+    - Check `done_reason` after every Ollama call in steps 2, 4 and 5, and stop with a clear error when it is `length`.
+    - Clean in chunks, a few speaker turns of about 1500 characters per call, instead of one call. Then the length of the meeting stops mattering. In a probe this took about 1 to 1.5 minutes per hour of meeting with `gemma4:26b`. The notes and numbers are in the transcriber repo (`local-meeting-media-transcriber`, private) under `research/transcript-cleanup/`.
+    - Or, as the small fix, set `num_ctx` for the call from the size of the input, with room for the same amount of output.
 - [ ] ...
 
 ---
